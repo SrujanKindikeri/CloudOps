@@ -1,0 +1,7 @@
+# Ignore downloaded monitoring tool binaries and archives
+.agents/tasks/phase8-manifest-corrections/tools/
+*.exe
+*.zip
+
+# Ignore runtime port-forward PID file
+scripts/pf-pids.txt

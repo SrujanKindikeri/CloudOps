@@ -45,6 +45,9 @@ spec:
               mountPath: /etc/prometheus
             - name: prometheus-storage
               mountPath: /prometheus
+            - name: alert-rules-volume
+              mountPath: /etc/prometheus/rules
+              readOnly: true
           readinessProbe:
             httpGet:
               path: /-/ready
@@ -64,3 +67,6 @@ spec:
         - name: prometheus-storage
           persistentVolumeClaim:
             claimName: prometheus-data
+        - name: alert-rules-volume
+          configMap:
+            name: prometheus-alert-rules

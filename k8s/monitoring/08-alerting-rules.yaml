@@ -1,0 +1,125 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-alert-rules
+  namespace: monitoring
+  labels:
+    app: prometheus
+data:
+  lifeflow-alerts.yaml: |
+    groups:
+      - name: lifeflow
+        rules:
+
+          # Fires when any LifeFlow pod is not ready for 5 minutes.
+          # Source: kube_pod_status_ready from kube-state-metrics v2.13.0.
+          - alert: LifeFlowPodNotReady
+            expr: |
+              kube_pod_status_ready{namespace="lifeflow", condition="true"} == 0
+            for: 5m
+            labels:
+              severity: critical
+              namespace: lifeflow
+            annotations:
+              summary: "LifeFlow pod {{ $labels.pod }} is not ready"
+              description: >-
+                Pod {{ $labels.pod }} in namespace {{ $labels.namespace }} has been
+                not ready for more than 5 minutes.
+
+          # Fires when available replicas fall below the desired count for 3 minutes.
+          # Source: kube_deployment_status_replicas_available from kube-state-metrics v2.13.0.
+          - alert: LifeFlowDeploymentUnavailable
+            expr: |
+              kube_deployment_status_replicas_available{namespace="lifeflow", deployment="lifeflow"}
+                < kube_deployment_spec_replicas{namespace="lifeflow", deployment="lifeflow"}
+            for: 3m
+            labels:
+              severity: warning
+              namespace: lifeflow
+            annotations:
+              summary: "LifeFlow deployment has fewer available replicas than desired"
+              description: >-
+                Deployment lifeflow in namespace lifeflow has
+                {{ $value }} available replicas, which is less than the desired count.
+
+          # Fires when a LifeFlow container's memory working set exceeds 80% of its
+          # configured limit for 5 minutes.
+          #
+          # Verified memory limit: 512Mi (536,870,912 bytes) — from LifeFlow/k8s/deployment.yaml.
+          # The Phase 8 report's claim of 1Gi was incorrect; that is the Prometheus container's
+          # limit (k8s/monitoring/04-prometheus-deployment.yaml).
+          #
+          # Expression uses a ratio against kube_pod_container_resource_limits so the threshold
+          # automatically reflects any future limit change without a rules edit.
+          #   - container_memory_working_set_bytes: cAdvisor (kubernetes-cadvisor job).
+          #     Labels: namespace, pod, container, id, image, instance, job.
+          #   - kube_pod_container_resource_limits: kube-state-metrics v2.13.0.
+          #     Labels: namespace, pod, container, resource, unit, node.
+          #   on(namespace, pod, container) resolves the extra labels on the KSM series.
+          #   resource="memory" and unit="byte" select the memory limit row.
+          #
+          # 80% of 512Mi ≈ 410 MiB — fires with meaningful headroom before OOM.
+          - alert: LifeFlowHighMemoryUsage
+            expr: |
+              (
+                container_memory_working_set_bytes{namespace="lifeflow", container="lifeflow"}
+                  / on(namespace, pod, container)
+                kube_pod_container_resource_limits{
+                  namespace="lifeflow", container="lifeflow",
+                  resource="memory", unit="byte"
+                }
+              ) > 0.8
+            for: 5m
+            labels:
+              severity: warning
+              namespace: lifeflow
+            annotations:
+              summary: "LifeFlow container {{ $labels.pod }} memory usage exceeds 80% of limit"
+              description: >-
+                Container lifeflow in pod {{ $labels.pod }} is using
+                {{ $value | humanizePercentage }} of its 512Mi memory limit
+                (working set), sustained for more than 5 minutes.
+
+          # Fires when a LifeFlow container has restarted more than 5 times in 15 minutes.
+          # Source: kube_pod_container_status_restarts_total from kube-state-metrics v2.13.0.
+          - alert: LifeFlowHighRestartRate
+            expr: |
+              increase(kube_pod_container_status_restarts_total{namespace="lifeflow", container="lifeflow"}[15m])
+                > 5
+            for: 2m
+            labels:
+              severity: warning
+              namespace: lifeflow
+            annotations:
+              summary: "LifeFlow container {{ $labels.pod }} is restarting frequently"
+              description: >-
+                Container lifeflow in pod {{ $labels.pod }} has restarted
+                {{ $value | humanize }} times in the last 15 minutes.
+
+          # Fires when node memory availability drops below 15% for 5 minutes.
+          # Source: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes from node-exporter.
+          - alert: NodeMemoryPressure
+            expr: |
+              (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100 < 15
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Node {{ $labels.instance }} memory available is below 15%"
+              description: >-
+                Node {{ $labels.instance }} has only {{ $value | humanize }}% memory
+                available, below the 15% warning threshold for more than 5 minutes.
+
+          # Fires when node CPU utilisation exceeds 90% for 5 minutes.
+          # Source: node_cpu_seconds_total from node-exporter.
+          - alert: NodeHighCPU
+            expr: |
+              (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m]))) * 100 > 90
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "Node {{ $labels.instance }} CPU utilisation exceeds 90%"
+              description: >-
+                Node {{ $labels.instance }} has CPU utilisation of {{ $value | humanize }}%,
+                above the 90% warning threshold for more than 5 minutes.
